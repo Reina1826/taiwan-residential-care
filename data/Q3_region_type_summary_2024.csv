@@ -1,0 +1,13 @@
+"Region","Type","Capacity","Residents","Rate"
+"North","Long-term care",267,249,93.2584269662921
+"North","Nursing care",20999,18724,89.1661507690842
+"North","Dementia care",62,52,83.8709677419355
+"Central","Long-term care",891,856,96.0718294051627
+"Central","Nursing care",9632,7976,82.8073089700997
+"Central","Dementia care",0,0,NA
+"South","Long-term care",515,470,91.2621359223301
+"South","Nursing care",16935,14717,86.9028638913493
+"South","Dementia care",76,62,81.578947368421
+"East","Long-term care",98,97,98.9795918367347
+"East","Nursing care",1720,1398,81.2790697674419
+"East","Dementia care",0,0,NA
