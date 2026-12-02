@@ -25,6 +25,105 @@ safeSelectInput <- function(...) {
   )
 }
 
+# ===== 響應式網頁設計 RWD =====
+
+# 統一設定圖表最小寬度
+plot_min_width <- 640
+
+# 共用圖表容器
+# 電腦版依照可用空間自動調整寬度
+# 手機版保留最小繪圖寬度，並允許局部橫向捲動
+responsivePlotOutput <- function(
+    outputId,
+    height = "400px",
+    min_width = plot_min_width
+) {
+  div(
+    class = "responsive-plot-container",
+    
+    # 手機版操作提示
+    div(
+      class = "plot-scroll-hint",
+      "← 可左右滑動查看完整圖表 →"
+    ),
+    
+    # 外層容器負責橫向捲動
+    div(
+      class = "plot-scroll-wrapper",
+      tabindex = "0",
+      role = "region",
+      `aria-label` = "可橫向捲動的資料圖表",
+      
+      # 內層容器維持圖表最小寬度
+      div(
+        class = "plot-scroll-content",
+        style = paste0(
+          "min-width: ",
+          min_width,
+          "px;"
+        ),
+        
+        shiny::plotOutput(
+          outputId = outputId,
+          width = "100%",
+          height = height,
+          fill = FALSE
+        )
+      )
+    )
+  )
+}
+
+# 共用 RWD CSS
+responsive_css <- "
+  .responsive-plot-container {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .plot-scroll-wrapper {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .plot-scroll-content {
+    display: block;
+    width: 100%;
+  }
+
+  .plot-scroll-content .shiny-plot-output {
+    width: 100%;
+  }
+
+  .card,
+  .card-body {
+    min-width: 0;
+  }
+
+  .plot-scroll-hint {
+    display: none;
+    color: #795744;
+    font-size: 0.85rem;
+    text-align: center;
+    margin-bottom: 8px;
+  }
+
+  @media (max-width: 767px) {
+    .plot-scroll-hint {
+      display: block;
+    }
+  }
+"
+
 
 # ===== Q1 資料處理 =====
 
@@ -147,6 +246,13 @@ ui <- navbarPage(
   # 三個分頁共用的研究背景
   header = div(
     class = "container-fluid py-3",
+    
+    # 載入全域響應式圖表樣式
+    tags$head(
+      tags$style(
+        HTML(responsive_css)
+      )
+    ),
     
     h2("臺灣老人住宿型照顧機構使用情形與區域差異分析"),
     
@@ -314,7 +420,7 @@ ui <- navbarPage(
         ),
         
         # 透過 ID 對應 server 中的 renderPlot
-        plotOutput("q1_plot"),
+        responsivePlotOutput("q1_plot"),
         
         fillable = FALSE
       )
@@ -327,7 +433,7 @@ ui <- navbarPage(
       card_header("機構容量與進住人數比較"),
       
       card_body(
-        plotOutput("q1_people_plot"),
+        responsivePlotOutput("q1_people_plot"),
         fillable = FALSE
       )
     ),
@@ -427,7 +533,7 @@ ui <- navbarPage(
         ),
         
         # 縣市較多，因此設定較高的圖表顯示區域
-        plotOutput(
+        responsivePlotOutput(
           "q2_rank_plot",
           height = "700px"
         ),
@@ -448,7 +554,7 @@ ui <- navbarPage(
       card_header("縣市使用率比較"),
       
       card_body(
-        plotOutput("q2_compare_plot"),
+        responsivePlotOutput("q2_compare_plot"),
         
         p(
           class = "text-muted",
@@ -506,7 +612,7 @@ ui <- navbarPage(
       card_header("機構類型使用率比較"),
       
       card_body(
-        plotOutput("q3_type_plot"),
+        responsivePlotOutput("q3_type_plot"),
         fillable = FALSE
       )
     ),
@@ -536,7 +642,7 @@ ui <- navbarPage(
         ),
         
         # 圖表高度由 Server 根據選取的機構類型動態決定
-        plotOutput(
+        responsivePlotOutput(
           "q3_region_plot",
           height = "auto"
         ),
@@ -641,10 +747,11 @@ server <- function(input, output, session) {
     )
     
     # 根據選單動態設定圖表標題
+    # 縮短英文標題，降低窄螢幕顯示時被裁切的可能
     metric_title <- switch(
       input$q1_metric,
-      "Capacity" = "2024 Residential Care Capacity by Region",
-      "Residents" = "2024 Residential Care Residents by Region",
+      "Capacity" = "2024 Capacity by Region",
+      "Residents" = "2024 Residents by Region",
       "Occupancy_Rate_pct" = "2024 Occupancy Rates by Region"
     )
     
@@ -777,7 +884,7 @@ server <- function(input, output, session) {
       ) +
       
       labs(
-        title = "2024 Residential Care: Capacity vs. Residents",
+        title = "2024 Capacity vs. Residents",
         x = "Region",
         y = "People",
         fill = NULL
@@ -903,7 +1010,7 @@ server <- function(input, output, session) {
       ) +
       
       labs(
-        title = "2024 Occupancy Rates by County / City",
+        title = "2024 County / City Occupancy Rates",
         x = "Occupancy Rate (%)",
         y = NULL
       ) +
@@ -1048,7 +1155,7 @@ server <- function(input, output, session) {
       ) +
       
       labs(
-        title = "2024 Occupancy Rates by Facility Type",
+        title = "2024 Occupancy by Facility Type",
         x = "Facility Type",
         y = "Occupancy Rate (%)"
       ) +
@@ -1151,7 +1258,7 @@ server <- function(input, output, session) {
       ) +
       
       labs(
-        title = "2024 Occupancy Rates by Region and Facility Type",
+        title = "2024 Occupancy by Region and Type",
         x = "Occupancy Rate (%)",
         y = NULL
       ) +
