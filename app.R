@@ -1,4 +1,4 @@
-# 載入網頁、繪圖與資料轉換套件
+# Load package.
 library(shiny)
 library(ggplot2)
 library(tidyr)
@@ -11,13 +11,13 @@ q3_region <- read.csv("data/Q3_region_type_summary_2024.csv")
 q3_type <- read.csv("data/Q3_type_summary_2024.csv")
 
 
-# ===== 共用設定 =====
+# Common settings.
 
-# 使用預設無襯線字型，避免 WebR 字型相容性問題
+# Use default font for WebR.
 plot_font_family <- "sans"
 
-# 統一使用原生 HTML 下拉選單
-# 避免 Selectize 的文字輸入框被密碼管理工具誤判
+# Use HTML select.
+# Prevent password manager popup.
 safeSelectInput <- function(...) {
   shiny::selectInput(
     ...,
@@ -25,14 +25,13 @@ safeSelectInput <- function(...) {
   )
 }
 
-# ===== 響應式網頁設計 RWD =====
 
-# 統一設定圖表最小寬度
+# RWD
+
+# Set chart min width.
 plot_min_width <- 640
 
-# 共用圖表容器
-# 電腦版依照可用空間自動調整寬度
-# 手機版保留最小繪圖寬度，並允許局部橫向捲動
+# Shared chart container.
 responsivePlotOutput <- function(
     outputId,
     height = "400px",
@@ -41,29 +40,31 @@ responsivePlotOutput <- function(
   div(
     class = "responsive-plot-container",
     
-    # 手機版操作提示
+    # Hint for mobile users.
     div(
       class = "plot-scroll-hint",
       "← 可左右滑動查看完整圖表 →"
     ),
     
-    # 外層容器負責橫向捲動
+    # Allow horizontal scroll.
     div(
       class = "plot-scroll-wrapper",
       tabindex = "0",
       role = "region",
       `aria-label` = "可橫向捲動的資料圖表",
       
-      # 內層容器維持圖表最小寬度
+      # Keep chart min width.
       div(
         class = "plot-scroll-content",
+        
         style = paste0(
           "min-width: ",
           min_width,
           "px;"
         ),
         
-        shiny::plotOutput(
+        # Use imageOutput instead of plotOutput.
+        shiny::imageOutput(
           outputId = outputId,
           width = "100%",
           height = height,
@@ -74,7 +75,7 @@ responsivePlotOutput <- function(
   )
 }
 
-# 共用 RWD CSS
+# RWD CSS.
 responsive_css <- "
   .responsive-plot-container {
     display: block;
@@ -100,8 +101,18 @@ responsive_css <- "
     width: 100%;
   }
 
-  .plot-scroll-content .shiny-plot-output {
-    width: 100%;
+  .plot-scroll-content .shiny-image-output {
+    display: block;
+    width: 100% !important;
+    min-width: 640px;
+  }
+
+  .plot-scroll-content .shiny-image-output img {
+    display: block;
+    width: 100% !important;
+    min-width: 640px;
+    max-width: none !important;
+    height: auto !important;
   }
 
   .card,
@@ -125,21 +136,129 @@ responsive_css <- "
 "
 
 
-# ===== Q1 資料處理 =====
+# Cairo settings.
 
-# 排除臺灣地區合計，只保留四個區域
+# Use Cairo PNG instead of renderPlot.
+# Fix chart display problem on Safari / WebKit.
+# Shared function for all charts.
+renderCairoPlot <- function(
+    session,
+    outputId,
+    plot_func,
+    height = 400
+) {
+  
+  # Evaluate arguments first.
+  force(session)
+  force(outputId)
+  force(plot_func)
+  force(height)
+  
+  shiny::renderImage({
+    
+    # Get chart width from browser.
+    width <- session$clientData[[
+      paste0("output_", outputId, "_width")
+    ]]
+    
+    req(
+      is.numeric(width),
+      is.finite(width),
+      width > 0
+    )
+    
+    # Min width is 640px.
+    # Resize chart on desktop.
+    width <- max(
+      plot_min_width,
+      round(width)
+    )
+    
+    # Get chart height.
+    image_height <- if (is.function(height)) {
+      height()
+    } else {
+      height
+    }
+    
+    image_height <- round(image_height)
+    
+    req(
+      is.finite(image_height),
+      image_height > 0
+    )
+    
+    # Create ggplot.
+    p <- plot_func()
+    
+    # Create temp PNG file.
+    path <- tempfile(
+      pattern = paste0(outputId, "-"),
+      fileext = ".png"
+    )
+    
+    # Use built-in Cairo.
+    # No extra package needed.
+    tryCatch({
+      
+      grDevices::png(
+        filename = path,
+        width = width,
+        height = image_height,
+        units = "px",
+        type = "cairo",
+        res = 96,
+        bg = "white"
+      )
+      
+      # Draw chart and close device.
+      tryCatch({
+        
+        print(p)
+        
+      }, finally = {
+        
+        grDevices::dev.off()
+        
+      })
+      
+      # Return PNG to Shiny.
+      list(
+        src = path,
+        contentType = "image/png",
+        width = width,
+        height = image_height,
+        alt = outputId
+      )
+      
+    }, error = function(e) {
+      
+      # Delete temp file if error.
+      unlink(path)
+      stop(e)
+      
+    })
+    
+    # Delete temp file after output.
+  }, deleteFile = TRUE)
+}
+
+
+# Q1 data.
+
+# Only keep 4 regions.
 q1_region <- subset(q1, Region != "Taiwan total")
 
-# 取得臺灣地區合計資料，供統計摘要卡片使用
+# Get Taiwan total data.
 q1_total <- subset(q1, Region == "Taiwan total")
 
-# 使用 factor 設定區域顯示順序
+# Set region order.
 q1_region$Region <- factor(
   q1_region$Region,
   levels = c("North", "Central", "South", "East")
 )
 
-# 將容量與進住人數由寬格式轉為長格式，方便繪製並排長條圖
+# Change wide data to long data.
 q1_people <- pivot_longer(
   q1_region,
   cols = c(Capacity, Residents),
@@ -148,12 +267,12 @@ q1_people <- pivot_longer(
 )
 
 
-# ===== Q2 資料處理 =====
+# Q2 data.
 
-# 排除無法計算使用率的縣市（連江縣）
+# Remove county without rate (Lienchiang).
 q2_valid <- subset(q2, !is.na(Rate))
 
-# 英文縣市名稱與中文顯示名稱的對照表
+# Chinese county names.
 county_labels <- c(
   "Taipei City" = "臺北市",
   "New Taipei City" = "新北市",
@@ -179,14 +298,14 @@ county_labels <- c(
   "Lienchiang County" = "連江縣"
 )
 
-# 建立兩個縣市選單共用的選項
-# 網頁選單顯示中文，圖表使用原本的英文資料
+# Choices for county select.
+# Chinese in UI, English in chart.
 county_choices <- setNames(
   q2_valid$County,
   county_labels[q2_valid$County]
 )
 
-# 設定縣市比較使用的固定配色
+# Set county colors.
 county_colors <- c(
   "A" = "#2A6C96",
   "B" = "#4B9F93",
@@ -194,23 +313,23 @@ county_colors <- c(
 )
 
 
-# ===== Q3 資料處理 =====
+# Q3 data.
 
-# 機構類型的中英文對照表，供網頁選單使用
+# Chinese facility type names.
 type_labels <- c(
   "Long-term care" = "長期照護型",
   "Nursing care" = "養護型",
   "Dementia care" = "失智照顧型"
 )
 
-# 各機構類型固定使用與簡報一致的顏色
+# Same colors as PPT.
 type_colors <- c(
   "Long-term care" = "#2A6C96",
   "Nursing care" = "#4B9F93",
   "Dementia care" = "#D67A55"
 )
 
-# 固定兩份資料的機構類型順序
+# Set facility type order.
 q3_type$Type <- factor(
   q3_type$Type,
   levels = names(type_labels)
@@ -221,21 +340,21 @@ q3_region$Type <- factor(
   levels = names(type_labels)
 )
 
-# 水平長條圖由下往上排列，因此反向設定 levels
+# Reverse region order for horizontal chart.
 q3_region$Region <- factor(
   q3_region$Region,
   levels = c("East", "South", "Central", "North")
 )
 
 
-# ===== UI 網頁介面 =====
+# UI.
 
-# 包含導覽列的網頁
+# Web page with navbar.
 ui <- navbarPage(
   "臺灣老人住宿型照顧機構分析",
   
-  # 設定 Bootstrap 5 主題，沿用期中簡報的米白與棕色
-  # 使用瀏覽器預設字型，不另外下載 Google Fonts
+  # Bootstrap 5 theme.
+  # Same colors as PPT and no Google Fonts.
   theme = bs_theme(
     version = 5,
     bg = "#F7F5F0",
@@ -243,11 +362,11 @@ ui <- navbarPage(
     primary = "#795744"
   ),
   
-  # 三個分頁共用的研究背景
+  # Shared header for 3 pages.
   header = div(
     class = "container-fluid py-3",
     
-    # 載入全域響應式圖表樣式
+    # Load RWD CSS.
     tags$head(
       tags$style(
         HTML(responsive_css)
@@ -273,9 +392,9 @@ ui <- navbarPage(
     hr()
   ),
   
-  # 定義個別分頁跟它的內容
+  # Define pages and contents.
   
-  # ----- Q1 分頁 -----
+  # Q1 page.
   tabPanel(
     "Q1 區域分布",
     
@@ -285,10 +404,10 @@ ui <- navbarPage(
       "臺灣老人住宿型照顧機構的進住人數與使用率分布情形為何？"
     ),
     
-    # 使用 Bootstrap 網格配置三張統計摘要卡片
+    # Show 3 summary cards.
     fluidRow(
       
-      # 可供進住名額
+      # Total capacity.
       column(
         width = 4,
         
@@ -298,7 +417,7 @@ ui <- navbarPage(
           card_body(
             p("可供進住名額"),
             
-            # 將人數單位與數值放在同一行
+            # Show number and unit in same line.
             div(
               style = paste(
                 "display: flex;",
@@ -315,7 +434,7 @@ ui <- navbarPage(
                 )
               ),
               
-              # 單位維持深灰色，不使用數值的顏色
+              # Keep unit color.
               span(
                 style = "color: #333333; font-size: 1.2rem;",
                 "人"
@@ -330,7 +449,7 @@ ui <- navbarPage(
         )
       ),
       
-      # 實際進住人數
+      # Total residents.
       column(
         width = 4,
         
@@ -370,7 +489,7 @@ ui <- navbarPage(
         )
       ),
       
-      # 整體使用率
+      # Total occupancy rate.
       column(
         width = 4,
         
@@ -397,7 +516,7 @@ ui <- navbarPage(
       )
     ),
     
-    # 第一張圖：互動式區域指標比較
+    # Chart 1: Region comparison.
     card(
       class = "bg-white mb-3",
       
@@ -405,7 +524,8 @@ ui <- navbarPage(
       
       card_body(
         
-        # 選擇分析指標：左側為顯示名稱，右側為 CSV 欄位名稱
+        # Select metric.
+        # Left is label, right is CSV column name.
         safeSelectInput(
           inputId = "q1_metric",
           label = "選擇分析指標",
@@ -419,14 +539,14 @@ ui <- navbarPage(
           selected = "Occupancy_Rate_pct"
         ),
         
-        # 透過 ID 對應 server 中的 renderPlot
+        # Match output ID in server.
         responsivePlotOutput("q1_plot"),
         
         fillable = FALSE
       )
     ),
     
-    # 第二張圖：容量與進住人數比較
+    # Chart 2: Capacity vs residents.
     card(
       class = "bg-white mb-3",
       
@@ -438,7 +558,7 @@ ui <- navbarPage(
       )
     ),
     
-    # Q1 研究發現
+    # Q1 result.
     card(
       class = "bg-white mb-3",
       
@@ -468,7 +588,7 @@ ui <- navbarPage(
   ),
   
   
-  # ----- Q2 分頁 -----
+  # Q2 page.
   tabPanel(
     "Q2 縣市差異",
     
@@ -478,7 +598,7 @@ ui <- navbarPage(
       "不同縣市的老人住宿型照顧機構使用率有何差異？"
     ),
     
-    # 第一張圖：縣市選擇與排名
+    # Chart 1: County ranking.
     card(
       class = "bg-white mb-3",
       
@@ -486,11 +606,11 @@ ui <- navbarPage(
       
       card_body(
         
-        # 使用兩個獨立選單取代原本的多選選單
-        # 每個選單各占一半寬度
+        # Use 2 select boxes.
+        # Each select takes half width.
         fluidRow(
           
-          # 縣市 A，使用藍色對應圖表
+          # County A (blue).
           column(
             width = 6,
             
@@ -508,7 +628,7 @@ ui <- navbarPage(
             )
           ),
           
-          # 縣市 B，使用綠色對應圖表
+          # County B (green).
           column(
             width = 6,
             
@@ -532,7 +652,7 @@ ui <- navbarPage(
           "請選擇兩個不同縣市，圖表將自動更新。"
         ),
         
-        # 縣市較多，因此設定較高的圖表顯示區域
+        # More counties, need higher chart.
         responsivePlotOutput(
           "q2_rank_plot",
           height = "700px"
@@ -547,7 +667,7 @@ ui <- navbarPage(
       )
     ),
     
-    # 第二張圖：自訂兩個縣市進行比較
+    # Chart 2: Compare 2 counties.
     card(
       class = "bg-white mb-3",
       
@@ -565,7 +685,7 @@ ui <- navbarPage(
       )
     ),
     
-    # Q2 研究發現
+    # Q2 result.
     card(
       class = "bg-white mb-3",
       
@@ -595,7 +715,7 @@ ui <- navbarPage(
   ),
   
   
-  # ----- Q3 分頁 -----
+  # Q3 page.
   tabPanel(
     "Q3 機構類型",
     
@@ -605,7 +725,7 @@ ui <- navbarPage(
       "不同類型的老人住宿型照顧機構使用率有何差異？"
     ),
     
-    # 第一張圖：三類機構整體使用率
+    # Chart 1: Facility type comparison.
     card(
       class = "bg-white mb-3",
       
@@ -617,7 +737,7 @@ ui <- navbarPage(
       )
     ),
     
-    # 第二張圖：區域與機構類型交叉分析
+    # Chart 2: Compare region and type.
     card(
       class = "bg-white mb-3",
       
@@ -625,7 +745,7 @@ ui <- navbarPage(
       
       card_body(
         
-        # 第二張圖：可選擇全部機構類型或其中一類
+        # Select all types or one type.
         safeSelectInput(
           inputId = "q3_selected_type",
           label = "選擇機構類型",
@@ -641,7 +761,7 @@ ui <- navbarPage(
           selected = "All"
         ),
         
-        # 圖表高度由 Server 根據選取的機構類型動態決定
+        # Chart height depends on selected type.
         responsivePlotOutput(
           "q3_region_plot",
           height = "auto"
@@ -656,7 +776,7 @@ ui <- navbarPage(
       )
     ),
     
-    # Q3 研究發現
+    # Q3 result.
     card(
       class = "bg-white mb-3",
       
@@ -690,7 +810,7 @@ ui <- navbarPage(
   ),
   
   
-  # 三個分頁共用的頁尾
+  # Shared footer for 3 pages.
   footer = div(
     class = "container-fluid py-3 text-muted",
     
@@ -717,223 +837,238 @@ ui <- navbarPage(
 )
 
 
-# ===== Server 運算邏輯 =====
+# Server.
 
-# input 接收使用者操作，output 將結果傳回 UI，session 管理使用者連線
+# Get input, return output and manage session.
 server <- function(input, output, session) {
   
   
-  # ----- Q1 第一張圖：依使用者選擇切換分析指標 -----
-  output$q1_plot <- renderPlot({
+  # Q1 chart 1.
+  # Change chart by selected metric.
+  output$q1_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q1_plot",
+    height = 400,
     
-    # 確保選單已完成初始化
-    req(input$q1_metric)
-    
-    # 根據選單設定 Y 軸標題
-    # 圖表內使用英文，避免 WebR 缺少中文字型
-    metric_label <- switch(
-      input$q1_metric,
-      "Capacity" = "Capacity (people)",
-      "Residents" = "Residents (people)",
-      "Occupancy_Rate_pct" = "Occupancy Rate (%)"
-    )
-    
-    # 根據選單切換長條顏色
-    metric_color <- switch(
-      input$q1_metric,
-      "Capacity" = "#F9766E",
-      "Residents" = "#01C0C4",
-      "Occupancy_Rate_pct" = "#3976A3"
-    )
-    
-    # 根據選單動態設定圖表標題
-    # 縮短英文標題，降低窄螢幕顯示時被裁切的可能
-    metric_title <- switch(
-      input$q1_metric,
-      "Capacity" = "2024 Capacity by Region",
-      "Residents" = "2024 Residents by Region",
-      "Occupancy_Rate_pct" = "2024 Occupancy Rates by Region"
-    )
-    
-    # 使用率固定顯示 0 至 100% 的刻度
-    # 人數類型的指標則依照資料範圍自動設定
-    metric_limits <- if (
-      input$q1_metric == "Occupancy_Rate_pct"
-    ) {
-      c(0, 110)
-    } else {
-      NULL
-    }
-    
-    metric_breaks <- if (
-      input$q1_metric == "Occupancy_Rate_pct"
-    ) {
-      seq(0, 100, 20)
-    } else {
-      waiver()
-    }
-    
-    # .data[[...]] 透過字串動態取得對應的資料欄位
-    ggplot(
-      q1_region,
+    plot_func = function() {
       
-      aes(
-        x = Region,
-        y = .data[[input$q1_metric]]
+      # Check input.
+      req(input$q1_metric)
+      
+      # Set Y axis label.
+      # Use English because WebR has font problem.
+      metric_label <- switch(
+        input$q1_metric,
+        "Capacity" = "Capacity (people)",
+        "Residents" = "Residents (people)",
+        "Occupancy_Rate_pct" = "Occupancy Rate (%)"
       )
-    ) +
       
-      geom_col(
-        fill = metric_color,
-        width = 0.6
-      ) +
+      # Set color by metric.
+      metric_color <- switch(
+        input$q1_metric,
+        "Capacity" = "#F9766E",
+        "Residents" = "#01C0C4",
+        "Occupancy_Rate_pct" = "#3976A3"
+      )
       
-      # 長條上方的數字：使用率加百分比，其餘使用千分位
-      geom_text(
+      # Set chart title.
+      # Short title for mobile.
+      metric_title <- switch(
+        input$q1_metric,
+        "Capacity" = "2024 Capacity by Region",
+        "Residents" = "2024 Residents by Region",
+        "Occupancy_Rate_pct" = "2024 Occupancy Rates by Region"
+      )
+      
+      # Set rate axis from 0 to 100%.
+      # Use auto range for other metrics.
+      metric_limits <- if (
+        input$q1_metric == "Occupancy_Rate_pct"
+      ) {
+        c(0, 110)
+      } else {
+        NULL
+      }
+      
+      metric_breaks <- if (
+        input$q1_metric == "Occupancy_Rate_pct"
+      ) {
+        seq(0, 100, 20)
+      } else {
+        waiver()
+      }
+      
+      # Get column by selected metric.
+      ggplot(
+        q1_region,
+        
         aes(
-          label = if (
-            input$q1_metric == "Occupancy_Rate_pct"
-          ) {
-            sprintf(
-              "%.2f%%",
-              .data[[input$q1_metric]]
-            )
-          } else {
-            format(
-              .data[[input$q1_metric]],
+          x = Region,
+          y = .data[[input$q1_metric]]
+        )
+      ) +
+        
+        geom_col(
+          fill = metric_color,
+          width = 0.6
+        ) +
+        
+        # Show value on bar.
+        # Add % or comma.
+        geom_text(
+          aes(
+            label = if (
+              input$q1_metric == "Occupancy_Rate_pct"
+            ) {
+              sprintf(
+                "%.2f%%",
+                .data[[input$q1_metric]]
+              )
+            } else {
+              format(
+                .data[[input$q1_metric]],
+                big.mark = ",",
+                trim = TRUE
+              )
+            }
+          ),
+          
+          vjust = -0.5,
+          family = plot_font_family
+        ) +
+        
+        labs(
+          title = metric_title,
+          x = "Region",
+          y = metric_label
+        ) +
+        
+        # Set Y axis format and space for labels.
+        scale_y_continuous(
+          labels = function(x) {
+            
+            if (
+              input$q1_metric == "Occupancy_Rate_pct"
+            ) {
+              paste0(x, "%")
+            } else {
+              format(
+                x,
+                big.mark = ",",
+                trim = TRUE
+              )
+            }
+          },
+          
+          limits = metric_limits,
+          breaks = metric_breaks,
+          
+          expand = expansion(
+            mult = c(0, 0.1)
+          )
+        ) +
+        
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        )
+    }
+  )
+  
+  
+  # Q1 chart 2.
+  # No need to update when metric changes.
+  output$q1_people_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q1_people_plot",
+    height = 400,
+    
+    plot_func = function() {
+      
+      ggplot(
+        q1_people,
+        
+        aes(
+          x = Region,
+          y = People,
+          fill = Metric
+        )
+      ) +
+        
+        # Put 2 bars side by side.
+        # Same position for bars and labels.
+        geom_col(
+          position = position_dodge(width = 0.75),
+          width = 0.65
+        ) +
+        
+        geom_text(
+          aes(
+            label = format(
+              People,
               big.mark = ",",
               trim = TRUE
             )
-          }
-        ),
-        
-        vjust = -0.5,
-        family = plot_font_family
-      ) +
-      
-      labs(
-        title = metric_title,
-        x = "Region",
-        y = metric_label
-      ) +
-      
-      # Y 軸刻度格式隨指標切換，上方保留空間給數值標籤
-      scale_y_continuous(
-        labels = function(x) {
+          ),
           
-          if (
-            input$q1_metric == "Occupancy_Rate_pct"
-          ) {
-            paste0(x, "%")
-          } else {
+          position = position_dodge(width = 0.75),
+          vjust = -0.5,
+          family = plot_font_family
+        ) +
+        
+        labs(
+          title = "2024 Capacity vs. Residents",
+          x = "Region",
+          y = "People",
+          fill = NULL
+        ) +
+        
+        scale_y_continuous(
+          labels = function(x) {
             format(
               x,
               big.mark = ",",
               trim = TRUE
             )
-          }
-        },
-        
-        limits = metric_limits,
-        breaks = metric_breaks,
-        
-        expand = expansion(
-          mult = c(0, 0.1)
-        )
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      )
-  })
-  
-  
-  # ----- Q1 第二張圖：容量與實際進住人數並排比較 -----
-  # 不依賴選單，因此切換 Q1 指標不會觸發這張圖重新繪製
-  output$q1_people_plot <- renderPlot({
-    
-    ggplot(
-      q1_people,
-      
-      aes(
-        x = Region,
-        y = People,
-        fill = Metric
-      )
-    ) +
-      
-      # position_dodge 將長條並排，並讓數值標籤與長條對齊
-      geom_col(
-        position = position_dodge(width = 0.75),
-        width = 0.65
-      ) +
-      
-      geom_text(
-        aes(
-          label = format(
-            People,
-            big.mark = ",",
-            trim = TRUE
+          },
+          
+          expand = expansion(
+            mult = c(0, 0.1)
           )
-        ),
+        ) +
         
-        position = position_dodge(width = 0.75),
-        vjust = -0.5,
-        family = plot_font_family
-      ) +
-      
-      labs(
-        title = "2024 Capacity vs. Residents",
-        x = "Region",
-        y = "People",
-        fill = NULL
-      ) +
-      
-      scale_y_continuous(
-        labels = function(x) {
-          format(
-            x,
-            big.mark = ",",
-            trim = TRUE
+        # Set colors and legend.
+        scale_fill_manual(
+          values = c(
+            "Capacity" = "#F9766E",
+            "Residents" = "#01C0C4"
+          ),
+          
+          labels = c(
+            "Capacity" = "Capacity",
+            "Residents" = "Residents"
           )
-        },
+        ) +
         
-        expand = expansion(
-          mult = c(0, 0.1)
-        )
-      ) +
-      
-      # 依 Metric 指定顏色與圖例
-      scale_fill_manual(
-        values = c(
-          "Capacity" = "#F9766E",
-          "Residents" = "#01C0C4"
-        ),
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        ) +
         
-        labels = c(
-          "Capacity" = "Capacity",
-          "Residents" = "Residents"
+        theme(
+          legend.position = "top"
         )
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      ) +
-      
-      theme(
-        legend.position = "top"
-      )
-  })
+    }
+  )
   
   
-  # ----- Q2 共用反應式資料 -----
+  # Q2 reactive data.
   
-  # reactive 整合兩個選單的輸入，供兩張圖表共用
+  # Get selected counties for both charts.
   q2_selected <- reactive({
     
-    # 確保兩個選單都已完成初始化
+    # Check both inputs.
     req(
       input$q2_county_a,
       input$q2_county_b
@@ -946,352 +1081,382 @@ server <- function(input, output, session) {
   })
   
   
-  # ----- Q2 第一張圖：縣市使用率排名 -----
-  output$q2_rank_plot <- renderPlot({
+  # Q2 chart 1.
+  # County ranking.
+  output$q2_rank_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q2_rank_plot",
+    height = 700,
     
-    selected <- q2_selected()
-    
-    # 建立區域排名圖使用的暫存資料
-    rank_data <- q2_valid
-    
-    # 預設所有縣市使用灰色
-    rank_data$Group <- "Other"
-    
-    # 分別標記縣市 A 與縣市 B
-    # 若選到相同縣市，排名圖保留縣市 A 的藍色
-    rank_data$Group[
-      rank_data$County == selected[2]
-    ] <- "B"
-    
-    rank_data$Group[
-      rank_data$County == selected[1]
-    ] <- "A"
-    
-    # reorder 依使用率排列縣市，使用水平長條呈現
-    ggplot(
-      rank_data,
+    plot_func = function() {
       
-      aes(
-        x = Rate,
-        y = reorder(County, Rate)
-      )
-    ) +
+      selected <- q2_selected()
       
-      # 根據 A、B 或其他縣市設定長條顏色
-      geom_col(
-        aes(fill = Group),
-        width = 0.75
-      ) +
+      # Copy Q2 data.
+      rank_data <- q2_valid
       
-      geom_text(
+      # Default color is gray.
+      rank_data$Group <- "Other"
+      
+      # Set group A and B.
+      # Use A color if same county.
+      rank_data$Group[
+        rank_data$County == selected[2]
+      ] <- "B"
+      
+      rank_data$Group[
+        rank_data$County == selected[1]
+      ] <- "A"
+      
+      # Sort counties by rate.
+      ggplot(
+        rank_data,
+        
         aes(
-          label = sprintf("%.2f%%", Rate)
-        ),
+          x = Rate,
+          y = reorder(County, Rate)
+        )
+      ) +
         
-        hjust = -0.15,
-        family = plot_font_family
-      ) +
-      
-      scale_fill_manual(
-        values = county_colors,
-        guide = "none"
-      ) +
-      
-      # 刻度顯示至 100%，額外留 10 個百分點的空間給標籤
-      scale_x_continuous(
-        labels = function(x) {
-          paste0(x, "%")
-        },
+        # Set bar color by group.
+        geom_col(
+          aes(fill = Group),
+          width = 0.75
+        ) +
         
-        breaks = seq(0, 100, 20),
-        limits = c(0, 110),
+        geom_text(
+          aes(
+            label = sprintf("%.2f%%", Rate)
+          ),
+          
+          hjust = -0.15,
+          family = plot_font_family
+        ) +
         
-        expand = expansion(mult = 0)
-      ) +
-      
-      labs(
-        title = "2024 County / City Occupancy Rates",
-        x = "Occupancy Rate (%)",
-        y = NULL
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      )
-  })
-  
-  
-  # ----- Q2 第二張圖：自訂兩個縣市比較 -----
-  output$q2_compare_plot <- renderPlot({
-    
-    selected <- q2_selected()
-    
-    # 驗證兩個選單選擇的縣市是否不同
-    validate(
-      need(
-        selected[1] != selected[2],
-        "請選擇兩個不同的縣市進行比較。"
-      )
-    )
-    
-    # 篩選出使用者選取的縣市，並依選取順序排列
-    selected_counties <- subset(
-      q2_valid,
-      County %in% selected
-    )
-    
-    selected_counties$County <- factor(
-      selected_counties$County,
-      levels = selected
-    )
-    
-    # 使用 Group 區分縣市 A 與 B，確保顏色與排名圖一致
-    selected_counties$Group <- ifelse(
-      selected_counties$County == selected[1],
-      "A",
-      "B"
-    )
-    
-    ggplot(
-      selected_counties,
-      
-      aes(
-        x = County,
-        y = Rate,
-        fill = Group
-      )
-    ) +
-      
-      geom_col(
-        width = 0.6
-      ) +
-      
-      geom_text(
-        aes(
-          label = sprintf("%.2f%%", Rate)
-        ),
+        scale_fill_manual(
+          values = county_colors,
+          guide = "none"
+        ) +
         
-        vjust = -0.5,
-        family = plot_font_family
-      ) +
-      
-      scale_fill_manual(
-        values = county_colors,
-        guide = "none"
-      ) +
-      
-      scale_y_continuous(
-        labels = function(x) {
-          paste0(x, "%")
-        },
+        # Show 0 to 100%.
+        # Extra 10% space for labels.
+        scale_x_continuous(
+          labels = function(x) {
+            paste0(x, "%")
+          },
+          
+          breaks = seq(0, 100, 20),
+          limits = c(0, 110),
+          
+          expand = expansion(mult = 0)
+        ) +
         
-        breaks = seq(0, 100, 20),
-        limits = c(0, 110),
+        labs(
+          title = "2024 County / City Occupancy Rates",
+          x = "Occupancy Rate (%)",
+          y = NULL
+        ) +
         
-        expand = expansion(mult = 0)
-      ) +
-      
-      labs(
-        title = paste(
-          selected[1],
-          "vs.",
-          selected[2]
-        ),
-        
-        x = "County / City",
-        y = "Occupancy Rate (%)"
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      )
-  })
-  
-  
-  # ----- Q3 第一張圖：三類機構整體使用率 -----
-  output$q3_type_plot <- renderPlot({
-    
-    # 使用事先計算的整體使用率，不直接平均各區域使用率
-    ggplot(
-      q3_type,
-      
-      aes(
-        x = Type,
-        y = Rate
-      )
-    ) +
-      
-      geom_col(
-        aes(fill = Type),
-        width = 0.6
-      ) +
-      
-      geom_text(
-        aes(
-          label = sprintf("%.2f%%", Rate)
-        ),
-        
-        vjust = -0.5,
-        family = plot_font_family
-      ) +
-      
-      # 套用共用的機構類型色票
-      scale_fill_manual(
-        values = type_colors,
-        guide = "none"
-      ) +
-      
-      scale_y_continuous(
-        labels = function(x) {
-          paste0(x, "%")
-        },
-        
-        breaks = seq(0, 100, 20),
-        limits = c(0, 110),
-        
-        expand = expansion(mult = 0)
-      ) +
-      
-      labs(
-        title = "2024 Occupancy by Facility Type",
-        x = "Facility Type",
-        y = "Occupancy Rate (%)"
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      )
-  })
-  
-  
-  # ----- Q3 第二張圖：區域與機構類型交叉比較 -----
-  output$q3_region_plot <- renderPlot({
-    
-    req(input$q3_selected_type)
-    
-    # 預設保留全部機構類型；選擇單一類型時再篩選
-    region_data <- q3_region
-    
-    if (input$q3_selected_type != "All") {
-      
-      region_data <- subset(
-        region_data,
-        Type == input$q3_selected_type
-      )
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        )
     }
+  )
+  
+  
+  # Q2 chart 2.
+  # Compare selected counties.
+  output$q2_compare_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q2_compare_plot",
+    height = 400,
     
-    ggplot(
-      region_data,
+    plot_func = function() {
       
-      aes(
-        x = Rate,
-        y = Region
-      )
-    ) +
+      selected <- q2_selected()
       
-      # 只對有使用率的資料繪製長條和百分比標籤
-      # width 控制柱體粗細，避免長條過寬
-      geom_col(
-        data = subset(
-          region_data,
-          !is.na(Rate)
-        ),
-        
-        aes(fill = Type),
-        width = 0.55
-      ) +
-      
-      geom_text(
-        data = subset(
-          region_data,
-          !is.na(Rate)
-        ),
-        
-        aes(
-          label = sprintf("%.2f%%", Rate)
-        ),
-        
-        hjust = -0.15,
-        family = plot_font_family
-      ) +
-      
-      # 無可供進住名額時使用率無法計算，標示 N/A 而非 0%
-      geom_text(
-        data = subset(
-          region_data,
-          is.na(Rate)
-        ),
-        
-        aes(
-          x = 3,
-          label = "N/A"
-        ),
-        
-        hjust = 0,
-        color = "gray50",
-        family = plot_font_family
-      ) +
-      
-      # facet_wrap 依機構類型拆成子圖，每列一張並共用座標尺度
-      facet_wrap(
-        ~ Type,
-        ncol = 1
-      ) +
-      
-      scale_fill_manual(
-        values = type_colors,
-        guide = "none"
-      ) +
-      
-      scale_x_continuous(
-        labels = function(x) {
-          paste0(x, "%")
-        },
-        
-        breaks = seq(0, 100, 20),
-        limits = c(0, 110),
-        
-        expand = expansion(mult = 0)
-      ) +
-      
-      labs(
-        title = "2024 Occupancy by Region and Type",
-        x = "Occupancy Rate (%)",
-        y = NULL
-      ) +
-      
-      theme_minimal(
-        base_size = 14,
-        base_family = plot_font_family
-      ) +
-      
-      theme(
-        strip.text = element_text(
-          face = "bold"
+      # Cannot select same county.
+      validate(
+        need(
+          selected[1] != selected[2],
+          "請選擇兩個不同的縣市進行比較。"
         )
       )
-    
-  }, height = function() {
-    
-    # 根據選取的機構類型動態調整圖表高度
-    # 全部類型需要顯示三張子圖，因此保留較大的高度
-    # 單一類型只需要顯示四個區域，因此縮小高度
-    if (is.null(input$q3_selected_type)) {
-      return(700)
+      
+      # Only keep selected counties.
+      selected_counties <- subset(
+        q2_valid,
+        County %in% selected
+      )
+      
+      selected_counties$County <- factor(
+        selected_counties$County,
+        levels = selected
+      )
+      
+      # Same group colors as chart 1.
+      selected_counties$Group <- ifelse(
+        selected_counties$County == selected[1],
+        "A",
+        "B"
+      )
+      
+      ggplot(
+        selected_counties,
+        
+        aes(
+          x = County,
+          y = Rate,
+          fill = Group
+        )
+      ) +
+        
+        geom_col(
+          width = 0.6
+        ) +
+        
+        geom_text(
+          aes(
+            label = sprintf("%.2f%%", Rate)
+          ),
+          
+          vjust = -0.5,
+          family = plot_font_family
+        ) +
+        
+        scale_fill_manual(
+          values = county_colors,
+          guide = "none"
+        ) +
+        
+        scale_y_continuous(
+          labels = function(x) {
+            paste0(x, "%")
+          },
+          
+          breaks = seq(0, 100, 20),
+          limits = c(0, 110),
+          
+          expand = expansion(mult = 0)
+        ) +
+        
+        labs(
+          title = paste(
+            selected[1],
+            "vs.",
+            selected[2]
+          ),
+          
+          x = "County / City",
+          y = "Occupancy Rate (%)"
+        ) +
+        
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        )
     }
+  )
+  
+  
+  # Q3 chart 1.
+  # Compare facility types.
+  output$q3_type_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q3_type_plot",
+    height = 400,
     
-    if (input$q3_selected_type == "All") {
-      700
-    } else {
-      300
+    plot_func = function() {
+      
+      # Use total rate, not average rate.
+      ggplot(
+        q3_type,
+        
+        aes(
+          x = Type,
+          y = Rate
+        )
+      ) +
+        
+        geom_col(
+          aes(fill = Type),
+          width = 0.6
+        ) +
+        
+        geom_text(
+          aes(
+            label = sprintf("%.2f%%", Rate)
+          ),
+          
+          vjust = -0.5,
+          family = plot_font_family
+        ) +
+        
+        # Set colors by type.
+        scale_fill_manual(
+          values = type_colors,
+          guide = "none"
+        ) +
+        
+        scale_y_continuous(
+          labels = function(x) {
+            paste0(x, "%")
+          },
+          
+          breaks = seq(0, 100, 20),
+          limits = c(0, 110),
+          
+          expand = expansion(mult = 0)
+        ) +
+        
+        labs(
+          title = "2024 Occupancy by Facility Type",
+          x = "Facility Type",
+          y = "Occupancy Rate (%)"
+        ) +
+        
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        )
     }
-  })
+  )
+  
+  
+  # Q3 chart 2.
+  # Compare region and facility type.
+  output$q3_region_plot <- renderCairoPlot(
+    session = session,
+    outputId = "q3_region_plot",
+    
+    # Set chart height by selected type.
+    # All types: 700px.
+    # One type: 300px.
+    height = function() {
+      
+      if (is.null(input$q3_selected_type)) {
+        return(700)
+      }
+      
+      if (input$q3_selected_type == "All") {
+        700
+      } else {
+        300
+      }
+    },
+    
+    plot_func = function() {
+      
+      req(input$q3_selected_type)
+      
+      # Default: all types.
+      region_data <- q3_region
+      
+      if (input$q3_selected_type != "All") {
+        
+        region_data <- subset(
+          region_data,
+          Type == input$q3_selected_type
+        )
+      }
+      
+      ggplot(
+        region_data,
+        
+        aes(
+          x = Rate,
+          y = Region
+        )
+      ) +
+        
+        # Only draw bars with valid rate.
+        # Set bar width.
+        geom_col(
+          data = subset(
+            region_data,
+            !is.na(Rate)
+          ),
+          
+          aes(fill = Type),
+          width = 0.55
+        ) +
+        
+        geom_text(
+          data = subset(
+            region_data,
+            !is.na(Rate)
+          ),
+          
+          aes(
+            label = sprintf("%.2f%%", Rate)
+          ),
+          
+          hjust = -0.15,
+          family = plot_font_family
+        ) +
+        
+        # No capacity = N/A, not 0%.
+        geom_text(
+          data = subset(
+            region_data,
+            is.na(Rate)
+          ),
+          
+          aes(
+            x = 3,
+            label = "N/A"
+          ),
+          
+          hjust = 0,
+          color = "gray50",
+          family = plot_font_family
+        ) +
+        
+        # One chart for each type.
+        # Same axis scale.
+        facet_wrap(
+          ~ Type,
+          ncol = 1
+        ) +
+        
+        scale_fill_manual(
+          values = type_colors,
+          guide = "none"
+        ) +
+        
+        scale_x_continuous(
+          labels = function(x) {
+            paste0(x, "%")
+          },
+          
+          breaks = seq(0, 100, 20),
+          limits = c(0, 110),
+          
+          expand = expansion(mult = 0)
+        ) +
+        
+        labs(
+          title = "2024 Occupancy by Region and Type",
+          x = "Occupancy Rate (%)",
+          y = NULL
+        ) +
+        
+        theme_minimal(
+          base_size = 14,
+          base_family = plot_font_family
+        ) +
+        
+        theme(
+          strip.text = element_text(
+            face = "bold"
+          )
+        )
+    }
+  )
   
 }
 
 
-# 結合 UI 與 Server 並啟動 Shiny App
+# Run Shiny App.
 shinyApp(ui, server)
