@@ -137,3 +137,20 @@ Occupancy Rate (%) = Residents / Capacity × 100
 ## License
 
 No license has been specified.
+
+## Browser Testing
+
+| Platform | Browser | Result |
+|---|---|---|
+| macOS | Chrome | Pass |
+| macOS | Safari | Pass |
+| iOS | Safari | Pass |
+| iOS | Brave | Pass |
+| Android | Chrome | Pass |
+
+## Known Issues
+
+- The first load may take some time because WebR needs to initialize.
+- Large number labels may look crowded on narrow screens.
+- Charts can be scrolled horizontally on mobile devices.
+- Use the original website URL without extra query parameters.
